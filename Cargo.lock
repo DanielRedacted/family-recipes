@@ -4447,6 +4447,8 @@ dependencies = [
  "objc2-event-kit",
  "objc2-foundation",
  "pdf-extract",
+ "percent-encoding",
+ "plist",
  "pulldown-cmark",
  "qrcode",
  "rand 0.9.5",

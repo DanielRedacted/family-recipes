@@ -204,6 +204,21 @@ pub trait Shell: Send + Sync {
     fn save_pdf(&self, _to: &Path) -> Result<(), String> {
         Err("PDF files are made by the desktop app".into())
     }
+    /// Load a web page in the app's own browser and hand it back once it holds a recipe, or has
+    /// settled. `person`: show the window, so someone can do what the site asks (sign in, tick a
+    /// box) and press Import. Blocks until done; call from a blocking thread.
+    fn page(&self, _url: &str, _person: bool) -> Result<Captured, String> {
+        Err("the built-in browser comes with the desktop app".into())
+    }
+}
+
+/// A page read by the app's own browser (`Shell::page`).
+pub struct Captured {
+    /// where the page ended up, after redirects and sign-ins
+    pub url: String,
+    pub html: String,
+    /// the recipe data the page's recipe card links to (WP Recipe Maker), fetched from inside the page
+    pub json: Option<serde_json::Value>,
 }
 
 /// `dir/name`, or `dir/stem (2).ext`, `(3)`… when that is taken.

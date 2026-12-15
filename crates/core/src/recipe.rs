@@ -113,6 +113,14 @@ const STEPS: &[&str] = &[
     "procedures", "steps",
 ];
 
+/// Whether a heading's text starts an ingredients or a steps section, as the parser reads it.
+pub(crate) fn heading_is(heading: &str) -> Option<&'static str> {
+    section_kind(heading).map(|(k, _)| match k {
+        Kind::Ing => "ingredients",
+        Kind::Steps => "steps",
+    })
+}
+
 fn section_kind(heading: &str) -> Option<(Kind, Option<String>)> {
     let t = heading.trim().trim_end_matches(':').trim().to_lowercase();
     let t = Regex::new(r"\s*\(.*\)$").unwrap().replace(&t, "").to_string();

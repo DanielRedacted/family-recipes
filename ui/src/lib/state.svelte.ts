@@ -429,6 +429,13 @@ export function listenForChanges() {
     es.addEventListener('made', () => loadMade());
     es.addEventListener('users', () => loadPeople());
     es.addEventListener('update', () => { if (app.session.shell) checkForUpdate(true); });
+    es.addEventListener('imports', async () => {
+      if (!app.session.shell) return;
+      const { importer, loadForMac } = await import('./importer.svelte');
+      const before = importer.forMac.length;
+      await loadForMac();
+      if (importer.forMac.length > before) toast('A recipe page from another device is waiting for you in Add recipes', 'info');
+    });
     es.onerror = () => { es?.close(); setTimeout(connect, 5000); };
     es.onopen = () => { loadVault(); loadMessages(); loadMade(); loadPeople(); };
   };

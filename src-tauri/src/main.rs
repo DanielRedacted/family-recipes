@@ -2,10 +2,11 @@
 //! listener, and keeps serving the network from the menu bar when the window is closed.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 #[cfg(target_os = "macos")]
 mod pdf;
 
-use recipes_core::server::{self, Config, Listener, Shell, Updates};
+use recipes_core::server::{self, Captured, Config, Listener, Shell, Updates};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -130,6 +131,9 @@ impl Shell for TauriShell {
     fn save_pdf(&self, to: &Path) -> Result<(), String> {
         pdf::save(&self.0, to)
     }
+    fn page(&self, url: &str, person: bool) -> Result<Captured, String> {
+        browser::page(&self.0, url, person)
+    }
     fn restart(&self) {
         let app = self.0.clone();
         // answer the request first, then restart
@@ -160,7 +164,8 @@ const WINDOW_PORT: u16 = 47321;
 /// and `<dir>/data` with sharing off, no single-instance lock and no login item, so the installed app,
 /// its settings and its login item are left alone. It builds the sharing certificate, then exits 0 once
 /// the window shows the folders with no script errors, or 1. The window is shown (unfocused): WebKit
-/// all but stops timers in a hidden one.
+/// all but stops timers in a hidden one. With `RECIPES_SMOKE_PAGE=<address>` it then reads that recipe
+/// page in the hidden import browser (browser.rs) and exits 0 once the page gives recipe data.
 const SMOKE: &str = "RECIPES_SMOKE";
 const SMOKE_SCRIPT: &str = r#"
   const errors = [];
@@ -172,6 +177,24 @@ const SMOKE_SCRIPT: &str = r#"
     location.href = '/__smoke?' + new URLSearchParams({ ok: errors.length ? '0' : '1', errors: errors.join('\n') });
   }, 250);
 "#;
+
+/// The release check's import browser test: read a recipe page hidden, as the importer does.
+fn smoke_page(app: &AppHandle, url: &str) {
+    let began = std::time::Instant::now();
+    match browser::page(app, url, false) {
+        Ok(c) => {
+            let base = c.url.parse().ok();
+            let d = recipes_core::extract::from_html(&c.html, base.as_ref(), c.json.as_ref().map(|j| &j["recipe"]));
+            let good = !matches!(d.method.as_str(), "page" | "sections");
+            println!("smoke: import browser read {} in {:.1} s: {} KB, read as {}{}", c.url, began.elapsed().as_secs_f32(), c.html.len() / 1024, d.method, if c.json.is_some() { ", with the recipe data fetched by the page" } else { "" });
+            app.exit(if good { 0 } else { 1 });
+        }
+        Err(e) => {
+            eprintln!("smoke: import browser: {e}");
+            app.exit(1);
+        }
+    }
+}
 
 fn main() {
     tracing_subscriber::fmt()
@@ -270,6 +293,11 @@ fn main() {
                         let ok = q.get("ok").is_some_and(|v| v == "1");
                         if ok {
                             println!("smoke: ok");
+                            if let Some(page) = std::env::var_os("RECIPES_SMOKE_PAGE") {
+                                let (h, url) = (reporter.clone(), page.to_string_lossy().into_owned());
+                                std::thread::spawn(move || smoke_page(&h, &url));
+                                return false;
+                            }
                         } else {
                             eprintln!("smoke: the window did not show the recipes\n{}", q.get("errors").map(|e| e.as_ref()).unwrap_or(""));
                         }
@@ -317,6 +345,10 @@ fn main() {
             Ok(())
         })
         .on_window_event(|w, e| {
+            // the import browser (browser.rs) closes for real: closing it cancels that import
+            if w.label() == browser::LABEL {
+                return;
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                 // keep serving phones/tablets; quit from the menu-bar item
                 api.prevent_close();

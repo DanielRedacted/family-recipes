@@ -91,11 +91,13 @@ Import runs as a job: start it, poll its status, then save. Nothing is written u
 
 | Method | Path | Purpose | Who |
 |---|---|---|---|
-| POST | `/api/import/url` | Start importing a web page `{url}`; returns `202 {job}`. The page's WP Recipe Maker or JSON-LD recipe data is saved as `attachments/originals/<title>.json` with the recipe | Writer |
+| POST | `/api/import/url` | Start importing a web page `{url}`; returns `202 {job}`. The page's WP Recipe Maker or JSON-LD recipe data is saved as `attachments/originals/<title>.json` with the recipe. Routes, in order, until one gives recipe data with ingredients and steps: `http` (the app's client, then `/usr/bin/curl`), `browser` (the desktop app's hidden WebKit view), `archive` (the Internet Archive's newest copy, when nothing live came back), `person` (the import window shown at the Mac). `{only}` runs one route: Admin only. An address that is a file (PDF, Word…) is read as that file | Writer |
 | POST | `/api/import/file` | Upload a file (multipart): starts a job, or with mode `keep` saves a PDF or photo as a view-only recipe. Every converted file is kept as the original (pasted text as `<title>.txt`). With `vault_path` the file is already in the folder: it isn't copied, and moves under `attachments/originals/` on save | Writer |
 | POST | `/api/import/from-vault` | Convert a PDF already in the recipes folder `{path}` into an editable draft; on save the PDF moves under `attachments/originals/` | Writer |
 | POST | `/api/import/check` | Check a draft `{markdown}` and return warnings (`issues`) | Writer |
-| GET | `/api/import/{job}` | Job status: running, failed with an error, or the draft | Writer |
+| GET | `/api/import/{job}` | Job status: `running`; `failed` with `error` and `reason` (`offline`, `gone`, `blocked` or empty); `waiting` (a page that needs a person, started on another device); or the draft, whose `via` is `{route, date}` when it wasn't read by a plain download | Writer |
+| GET | `/api/import/waiting` | Imports from other devices waiting for someone at the Mac `[{job, url, book}]` | Admin |
+| POST | `/api/import/{job}/open` | Open a waiting import's page in the import window; the device that started it gets the draft | Admin |
 | GET | `/api/import/{job}/image/{i}` | One candidate image of the draft | Writer |
 | POST | `/api/import/{job}/save` | Save the draft `{folder, name, markdown, images, cover}` with its images and original | Writer |
 | DELETE | `/api/import/{job}` | Cancel and forget the job | Writer |

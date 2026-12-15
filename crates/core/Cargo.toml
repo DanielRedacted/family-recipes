@@ -31,6 +31,8 @@ regex = "1"
 strsim = "0.11"
 rand = "0.9"
 base64 = "0.22"
+percent-encoding = "2" # file names in web addresses
+plist = "1.10" # Safari's saved pages (.webarchive) for the importer
 hmac = "0.12"
 argon2 = "0.5"
 rcgen = { version = "0.14", features = ["pem", "x509-parser"] }

@@ -19,11 +19,31 @@ You need editing rights to import. If the page says importing needs editing righ
 
 ## Web pages
 
-Paste one address, or several (one per line), and tap **Get recipe**. Most recipe sites include a tidy copy of the recipe, often with pictures and nutrition, and the app uses it. Otherwise you get the page's main text to tidy up.
+Paste one address, or several (one per line), and tap **Get recipe**. Most recipe sites include a tidy copy of the recipe, often with pictures and nutrition, and the app uses it. A page without one still often has its own Ingredients and Directions, and the app takes just those. Otherwise you get the page's main text to tidy up.
+
+An address that is a PDF or a Word document, rather than a page, is imported like that file.
+
+## When a website won't hand over the recipe
+
+Some websites turn away apps, or only show the recipe after you sign in or tick "I'm not a robot". The app tries other ways by itself, so most of the time you only notice that it took a few seconds longer:
+
+- It reads the page in the Mac's own built-in browser, out of sight.
+- If the website can't be reached at all, it looks for a copy the Internet Archive saved. The review screen then says when that copy was saved: it may be older than the website, so read it through.
+- If the page needs a person, a window opens on the Mac showing the page, with a bar at the bottom. Do what the website asks, open the recipe, and tap **Import this page**. If the window shows the recipe already, the app takes it by itself. Closing the window cancels.
+
+If you started the import on a phone or tablet, the window opens on the Mac instead: the import says **Waiting for someone at the Mac**, and on the Mac it is listed under **Waiting for you** in **Add recipes**, with **Open the page**. The recipe then comes back to the phone to review. Meanwhile your other imports carry on.
+
+If nothing works, the import says what happened and offers what to do:
+
+- **Open the page** (on the Mac) to try it yourself in the import window.
+- **Import a saved page**: open the page in your browser and save it, then import that file. On an iPhone, iPad or Mac in Safari, use **Share → Save to Files** or **File → Save As… → Web Archive**; in Chrome, **⋮ → Download** or **Save page as**.
+- **Paste text**: copy the recipe from the page and paste it.
+
+A page read without recipe data in it keeps a copy of the page with the recipe, in case the website goes away.
 
 ## Files and pasted text
 
-Drop files onto the **From a file** box, or tap **Choose files**. Word documents, saved web pages, text files and pasted text are turned straight into a recipe you can review.
+Drop files onto the **From a file** box, or tap **Choose files**. Word documents, saved web pages (from any browser, including Safari's web archives), text files and pasted text are turned straight into a recipe you can review. A saved page is read just like the website, recipe data and all, and remembers the address it came from.
 
 PDFs and photos ask first:
 
@@ -36,7 +56,7 @@ A kept PDF can be converted later: open it and tap **Convert to an editable reci
 
 Whatever a recipe was made from is kept with it: the PDF, photo, Word document, text file or pasted text, or the recipe data a web page published. Open it from the recipe's **⋯** menu, **Original file** (or **More → Original file**). PDFs, photos and text open in the app; Word documents have a **Download** button.
 
-Once a file has been made into a recipe, it no longer shows in folders, search or Random; the recipe stands in for it. A file nobody has converted yet stays in its folder and can be searched. A recipe typed in by hand has no original, and a web page without recipe data keeps only its address.
+Once a file has been made into a recipe, it no longer shows in folders, search or Random; the recipe stands in for it. A file nobody has converted yet stays in its folder and can be searched. A recipe typed in by hand has no original. A web page without recipe data keeps only its address, unless it had to be read another way than a plain download: then the page itself is kept.
 
 ## Review before saving
 

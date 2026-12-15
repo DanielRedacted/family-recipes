@@ -58,8 +58,10 @@ worked out from its ingredients with USDA FoodData Central values (recipes used 
 ingredients; it follows the scaler; an optional USDA key looks up ingredients the shipped table lacks), tabs on wider screens (each
 with its own page and Back button, ⌘[),
 links to web pages marked ↗ and opened in the browser, and an importer for web pages (schema.org, WP Recipe Maker incl. its
-REST data, nutrition and equipment), PDFs, Word files, photos and pasted text — several at once,
-each with a step log, in-app feedback (search "feedback" or ⇧⌘F; appended to `FEEDBACK.md` in the recipes folder, so it syncs to GitHub), and a Help section in Settings (a searchable user guide for everyone, plus technical
+REST data, nutrition and equipment, or the page's own Ingredients and Directions), PDFs, Word files, saved pages from any
+browser, photos and pasted text — several at once, each with a step log. Sites that turn apps away are read with the Mac's
+curl, then its built-in browser, then the Internet Archive's copy, and a page that needs a person (a sign-in, "I'm not a robot")
+opens in a window on the Mac, also for imports started on a phone; all without AI, in-app feedback (search "feedback" or ⇧⌘F; appended to `FEEDBACK.md` in the recipes folder, so it syncs to GitHub), and a Help section in Settings (a searchable user guide for everyone, plus technical
 pages for admins; the pages are `docs/help/*.md`).
 
 ## The recipes are not in this repository

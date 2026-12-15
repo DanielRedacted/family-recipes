@@ -31,10 +31,10 @@ The whole server, as the library `recipes-core`. Modules (`crates/core/src/`):
 | `vault.rs` | The recipes folder as a database: safe relative paths, scanning and the index, atomic writes, the trash and earlier versions. |
 | `recipe.rs` | Reads a recipe's structure (title, ingredients, steps, sections) from a Markdown note; never rewrites the file. |
 | `ingredient.rs` | The ingredient catalogue: every ingredient line split into quantity, unit and name, grouped across recipes. |
-| `import.rs` | Import jobs for web pages, PDFs, Word files, photos and pasted text; drafts are saved only when the user saves. |
+| `import.rs` | Import jobs for web pages, PDFs, Word files, saved pages (`.html`, `.webarchive`, `.mhtml`), photos and pasted text; drafts are saved only when the user saves. A web address goes through routes in order of cost (download, the desktop app's built-in browser, the Internet Archive, a person at the Mac), each judged by the recipe it yields. |
 | `extract.rs` | Turns a web page or document into a draft recipe without AI (schema.org, WP Recipe Maker, microdata, readability). |
 | `schema.rs` | A tolerant reader for schema.org `Recipe` data and WP Recipe Maker's REST JSON. |
-| `fetch.rs` | Outbound HTTP for the importer, refusing private and loopback addresses on every hop (SSRF guard), with size caps. |
+| `fetch.rs` | Outbound HTTP for the importer, refusing private and loopback addresses on every hop (SSRF guard), with size caps: the app's own client, then the Mac's `/usr/bin/curl` (pinned to a checked address, redirects checked here) when a site turns the first away. Also the Internet Archive lookup. |
 | `ai.rs` | The optional AI assistant: Anthropic or OpenAI-compatible providers, key in the Keychain. See [AI assistant](#/settings/help/ai-assistant). |
 | `lan.rs` | Home-network sharing: HTTP and HTTPS listeners, the local CA and certificates, Bonjour, the `/setup` page. See [Home network](#/settings/help/home-network). |
 | `git.rs` | GitHub sync through bundled libgit2. See [GitHub sync](#/settings/help/github-sync). |
@@ -51,7 +51,8 @@ The routes are listed on [Server API](#/settings/help/server-api).
 The desktop shell only (`src-tauri/src/main.rs`), Tauri 2:
 
 - Starts the core in-process and binds the loopback listener on port 47321 (`WINDOW_PORT`; a random one when it's taken, and always under the release check's `RECIPES_SMOKE`), so the window is the same web origin each launch and keeps its tabs, theme, units and cookbook; the window opens `/auth?k=<launch token>` there, which makes it the admin.
-- Implements the core's `Shell` trait (`TauriShell`): reveal in Finder, the folder picker, print, opening web pages in the default browser, open at login, restart, and checking for and installing updates.
+- Implements the core's `Shell` trait (`TauriShell`): reveal in Finder, the folder picker, print, opening web pages in the default browser, open at login, restart, checking for and installing updates, and reading a web page for the importer.
+- The import browser (`src-tauri/src/browser.rs`): a second window, labelled `import`, that loads a recipe page in WebKit with its own website data (macOS 14+), hidden and unthrottled, and hands back the page once it holds recipe data or has settled; for WP Recipe Maker cards it also fetches the recipe JSON from inside the page. Shown, it adds a bar with **Import this page** and **Cancel**. The page has no IPC (no commands, no capabilities): the app reads it with `eval_with_callback`, and the bar only sets a flag the app reads. Closing that window cancels; the main window's close handler leaves it alone.
 - Keeps running in the menu bar when the window is closed, so phones and tablets stay served. Started at login with `--hidden`, it has no window and no Dock icon.
 - Links to other sites open in the default browser, not in the window. Downloads go to the Downloads folder, numbered when a name is taken.
 - Plugins: single instance, dialog, opener, autostart, updater (releases from GitHub, signed; see [Development](#/settings/help/development)).

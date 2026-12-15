@@ -8,7 +8,7 @@
   import { api, bookKey, saveFile } from '../lib/api';
   import { stamp, today } from '../lib/credit';
   import { app, go, noteHash, toast, loadVault, canWrite, groupWord } from '../lib/state.svelte';
-  import { importer, enqueueUrls, enqueueFiles, enqueueText, convert, keep, retry, remove, type QueueItem, type LogStep } from '../lib/importer.svelte';
+  import { importer, enqueueUrls, enqueueFiles, enqueueText, convert, keep, retry, remove, loadForMac, openForMac, type QueueItem, type LogStep } from '../lib/importer.svelte';
   import { renderMarkdown } from '../lib/markdown';
   import { splitRaw } from '../lib/frontmatter';
   import { requireWrite, signer } from '../lib/ops';
@@ -35,6 +35,24 @@
   const folders = $derived(['', ...app.folders]);
   const cur = $derived(importer.queue.find((q) => q.id === importer.selected && q.status === 'ready' && q.review && q.job));
   const others = $derived(importer.queue.filter((q) => q !== cur));
+
+  $effect(() => { if (app.session.shell) loadForMac(); });
+
+  /** Another way in when a web address couldn't be read: a saved copy of the page, or its text. */
+  function pickSaved() { fileInput?.click(); }
+  function openPaste() { showPaste = true; tick().then(() => pasteBox?.focus()); }
+
+  async function openHere(job: string) {
+    try { await openForMac(job); toast('The page is open in the import window', 'ok'); }
+    catch (err: any) { toast(err.message, 'error'); loadForMac(); }
+  }
+
+  /** What to do next, by why a web import stopped. */
+  const nextStep: Record<string, string> = {
+    blocked: 'Open the page in your browser and save it (Safari: File → Save As…, Web Archive; Chrome: ⋮ → Download), then import the saved file. Or copy the recipe’s text and paste it.',
+    gone: 'Check the address. If you saved the page or its text earlier, import that instead.',
+    offline: 'Check that the Mac is online, then try again.',
+  };
 
   // the "+" menu asks for a particular input
   $effect(() => {
@@ -141,6 +159,7 @@
     switch (it.status) {
       case 'choose': return 'Keep as is, or convert?';
       case 'waiting': return 'Waiting';
+      case 'mac': return it.error ?? 'Waiting for someone at the Mac to open the page';
       case 'running': return it.log.at(-1)?.detail ?? 'Starting…';
       case 'ready': return 'Ready to review';
       case 'failed': return it.error ?? 'Failed';
@@ -160,6 +179,7 @@
     'json-ld': 'Read from the recipe data in the page (schema.org).',
     wprm: 'Read from the recipe card on the page (WP Recipe Maker).',
     microdata: 'Read from the recipe data in the page (schema.org microdata).',
+    sections: 'This page had no recipe data, so these are its own Ingredients and Directions sections — please check them.',
     page: 'This page had no recipe data, so this is its main text — please check it.',
     document: 'Converted from the document.',
   };
@@ -194,8 +214,15 @@
     {/if}
     <p class="muted small">
       {methodNote[job.method] ?? ''}
+      {#if job.via?.route === 'browser'} The site turned away a plain download, so the page was read in the Mac’s built-in browser.{/if}
+      {#if job.via?.route === 'archive'} The site couldn’t be read, so this is the copy the Internet Archive saved on {job.via.date}: it may be older than the live page.{/if}
+      {#if job.via?.route === 'person'} Read from the page you opened in the import window.{/if}
       {#if job.original} The original file ({job.original}) is kept with the recipe.{/if}
     </p>
+    {#if app.session.shell && cur.kind === 'url' && (job.via?.route === 'archive' || job.method === 'page' || job.method === 'sections')}
+      <p class="row small"><button class="btn small" onclick={() => retry(cur.id, 'person')}>Open the live page</button>
+        <span class="muted">to sign in or confirm you’re not a robot, then import the recipe from there.</span></p>
+    {/if}
 
     {#key cur.id}
     <div class="grid">
@@ -257,6 +284,25 @@
       <select class="field w" bind:value={folder}>{#each folders as f}<option value={f}>{f || 'Top level'}</option>{/each}</select>
     </label>
 
+    {#if app.session.shell && importer.forMac.length}
+      <section class="card block queue" aria-labelledby="for-mac">
+        <h2 id="for-mac">Waiting for you</h2>
+        <p class="muted small">Someone started these on another device. Their pages need a person at the Mac: open one, do what the site asks, and the recipe goes back to them.</p>
+        <ul>
+          {#each importer.forMac as w (w.job)}
+            <li class="qi mac">
+              <div class="row">
+                <span class="dot" aria-hidden="true"></span>
+                <span class="label" title={w.url}>{w.url}</span>
+                <span class="spacer"></span>
+                <button class="btn primary small" onclick={() => openHere(w.job)}>Open the page</button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
     {#if importer.queue.length}
       <section class="card block queue" aria-label="Imports">
         <h2>Imports</h2>
@@ -273,6 +319,14 @@
                 <button class="btn ghost icon" aria-label="Remove" onclick={() => remove(it.id)}><Icon name="x" size={16} /></button>
               </div>
               <p class="small status">{statusText(it)}</p>
+              {#if it.kind === 'url' && (it.status === 'failed' || it.status === 'mac')}
+                {#if it.status === 'failed' && it.reason && nextStep[it.reason]}<p class="small hint">{nextStep[it.reason]}</p>{/if}
+                <div class="row next">
+                  {#if app.session.shell && it.status === 'failed' && it.reason !== 'gone' && it.reason !== 'offline'}<button class="btn small" onclick={() => retry(it.id, 'person')}>Open the page</button>{/if}
+                  <button class="btn small" onclick={pickSaved}>Import a saved page</button>
+                  <button class="btn small" onclick={openPaste}>Paste text</button>
+                </div>
+              {/if}
               {#if it.status === 'choose'}
                 {@const pdf = /\.pdf$/i.test(it.label)}
                 <div class="choices">
@@ -322,7 +376,7 @@
       <h2>From a file</h2>
       <p>Drop PDFs, Word documents (.docx, .doc), photos, saved web pages or text files here — or</p>
       <div><button class="btn" onclick={() => fileInput?.click()}><Icon name="upload" /> Choose files</button></div>
-      <input type="file" hidden multiple bind:this={fileInput} accept=".pdf,.docx,.doc,.rtf,.odt,.html,.htm,.txt,.md,image/*" onchange={(e) => { pick(e.currentTarget.files); e.currentTarget.value = ''; }} />
+      <input type="file" hidden multiple bind:this={fileInput} accept=".pdf,.docx,.doc,.rtf,.odt,.html,.htm,.webarchive,.mhtml,.mht,.txt,.md,image/*" onchange={(e) => { pick(e.currentTarget.files); e.currentTarget.value = ''; }} />
       <p class="muted small">The original is kept with the recipe: its menu’s Original file opens it.</p>
     </section>
 
@@ -354,8 +408,9 @@
   .w { width: auto; }
   .dest { margin-bottom: 16px; }
   .drop.dragging { outline: 2px dashed var(--accent); background: var(--accent-soft); }
-  .queue ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-  .qi { border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--bg); }
+  /* a grid track grows to its content's narrowest width: a long address would widen the card */
+  .queue ul { min-width: 0; list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .qi { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; background: var(--bg); }
   .qi .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 60%; font-weight: 500; }
   .qi .status { margin: 2px 0 0 16px; color: var(--muted); }
   .qi.failed .status { color: var(--danger); }
@@ -364,6 +419,9 @@
   .qi.ready .dot { background: var(--ok); }
   .qi.failed .dot { background: var(--danger); }
   .qi.choose .dot { background: var(--accent-ink); }
+  .qi.mac .dot { background: var(--accent-ink); }
+  .qi .hint { margin: 4px 0 0 16px; max-width: 70ch; }
+  .qi .next { margin: 8px 0 0 16px; flex-wrap: wrap; gap: 8px; }
   @keyframes pulse { to { opacity: 0.3; } }
   .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; margin: 8px 0 0 16px; }
   .choice { display: grid; gap: 8px; align-content: start; }
@@ -403,5 +461,5 @@
     .side { position: static; max-height: none; }
     .pane { height: 60vh; }
   }
-  @media (max-width: 899px) { .page { padding: 8px 16px 96px; } .qi .label { max-width: 45%; } }
+  @media (max-width: 899px) { .page { padding: 8px 16px 96px; } .qi .label { max-width: 100%; flex: 1 1 100%; } }
 </style>

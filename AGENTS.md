@@ -170,6 +170,13 @@ covers, and follow it together with this file; where they disagree, this file an
 - **Editor tables** rely on private annotation values of `codemirror-markdown-tables`
   (`"table.format"`, `"table.*"`) in `Editor.svelte` and `livePreview.ts`, so that re-padding a table
   is not counted as an edit or kept in undo history. Recheck both when upgrading the package.
+- **Web import routes** (`import.rs` `web`): a web address is read by the download (`fetch::get`: the app's
+  client, then `/usr/bin/curl`), the desktop app's import browser (`src-tauri/src/browser.rs`), the Internet
+  Archive's copy, then a person at the Mac, each judged by the recipe it yields (`usable`), never by status
+  code or by recognising any site's bot check. Every route keeps the SSRF guard: curl is pinned to an address
+  `resolve_public` checked, and a browser capture's final address is checked before its HTML is used. The import
+  browser window (label `import`) must never get IPC: no `invoke_handler`, no capabilities file. Test routes one
+  at a time with `RECIPES_SKIP_FETCH` (see `docs/help/development.md`).
 - **Modals** are native `<dialog>`s shown with the `modal` action (`ui/src/lib/modal.ts`), which gives
   focus trapping, Esc and focus return. A modal inside a tab's page (cook mode, compare versions, the
   whiteboard form) passes `active: tab.id === app.tab`, so it hides rather than blocking another tab.

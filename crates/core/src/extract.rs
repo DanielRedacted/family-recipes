@@ -1,7 +1,7 @@
 //! Turn a web page (or document) into a draft markdown recipe, without AI.
 //!
 //! Chain: schema.org JSON-LD → WP Recipe Maker HTML (adds ingredient/step groups) →
-//! microdata → readability fallback. Parsing heuristics ported from the old WordPress
+//! microdata → the page's own Ingredients and Directions sections → readability fallback. Parsing heuristics ported from the old WordPress
 //! importer (recipe-webapp/.../class-jsonld-parser.php, class-wprm-parser.php).
 
 use crate::schema::{self, find_recipe, schema_to_rec};
@@ -540,17 +540,154 @@ pub fn from_html(html: &str, url: Option<&url::Url>, wprm_rest: Option<&Value>) 
             Draft { title: r.name.clone(), markdown: rec_to_markdown(&r, source), source_text: rtext, images, method: method.into(), trace, json }
         }
         None => {
-            trace.push(("readability", format!("no recipe data; using the page text ({} characters)", rtext.chars().count()), !rtext.is_empty()));
             let body = if rcontent.is_empty() { html_to_markdown(html) } else { html_to_markdown(&rcontent) };
             let title = if rtitle.is_empty() { doc.select(&sel("title")).next().map(el_text).unwrap_or_default() } else { rtitle };
             let fm = source.map(|s| format!("---\nsource: {}\n---\n\n", yaml(s))).unwrap_or_default();
-            let md = format!("{fm}{}", tidy_text(&format!("# {title}\n\n{body}")));
+            let text = tidy_text(&format!("# {title}\n\n{body}"));
+            if let Some(md) = sections(&text) {
+                trace.push(("sections", "no recipe data; using the page's own Ingredients and Directions sections".into(), true));
+                return Draft { title, markdown: dedupe_title(&format!("{fm}{md}")), source_text: rtext, images, method: "sections".into(), trace, json: None };
+            }
+            trace.push(("readability", format!("no recipe data; using the page text ({} characters)", rtext.chars().count()), !rtext.is_empty()));
+            let md = format!("{fm}{text}");
             Draft { title, markdown: dedupe_title(&md), source_text: rtext, images, method: "page".into(), trace, json: None }
         }
     }
 }
 
 /// tidy_text promotes the first line to "# title"; drop it if it repeats the title we added.
+/// A page with no recipe data whose text still has an Ingredients section followed by a Directions
+/// section: the title plus those sections (and any Notes after them), cut out of the article around
+/// them. Nothing is reworded. The last such pair wins, since blogs put the recipe at the end.
+pub fn sections(md: &str) -> Option<String> {
+    let lines: Vec<&str> = md.lines().collect();
+    let level = |l: &str| l.starts_with('#').then(|| l.chars().take_while(|c| *c == '#').count());
+    let text = |l: &str| l.trim_start_matches('#').trim().to_string();
+    static NOTES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(recipe |cook'?s? |chef'?s? )?(notes?|tips?|variations?|storage|to store|make ahead)\b").unwrap());
+    let title = lines.iter().find(|l| l.starts_with("# ")).map(|l| l.to_string()).unwrap_or_default();
+    let starts: Vec<usize> = (0..lines.len()).filter(|&i| level(lines[i]).is_some_and(|n| n > 1) && crate::recipe::heading_is(&text(lines[i])) == Some("ingredients")).collect();
+    for &i in starts.iter().rev() {
+        let top = level(lines[i]).unwrap();
+        let mut steps = false;
+        let mut end = lines.len();
+        for (j, l) in lines.iter().enumerate().skip(i + 1) {
+            let Some(n) = level(l) else { continue };
+            let t = text(l);
+            match crate::recipe::heading_is(&t) {
+                Some("steps") => steps = true,
+                Some(_) => {}
+                // the recipe ends at the next heading as big as its own that is not part of it
+                None if n <= top && steps && !NOTES.is_match(&t) => {
+                    end = j;
+                    break;
+                }
+                None => {}
+            }
+        }
+        if !steps {
+            continue;
+        }
+        let out = format!("{title}\n\n{}\n", lines[i..end].join("\n").trim_end());
+        let parsed = crate::recipe::parse(&out);
+        let ok = parsed.recipe.as_ref().is_some_and(|r| r.ingredient_count() >= 2 && r.steps.iter().any(|g| !g.items.is_empty()));
+        if ok {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// A page saved by a browser: Safari's `.webarchive` or Chrome's `.mhtml`/`.mht`. Returns its HTML and
+/// the address it was saved from.
+pub fn saved_page(bytes: &[u8], ext: &str) -> Option<(String, Option<String>)> {
+    match ext {
+        "webarchive" => {
+            let v = plist::Value::from_reader(std::io::Cursor::new(bytes)).ok()?;
+            let main = v.as_dictionary()?.get("WebMainResource")?.as_dictionary()?;
+            let html = String::from_utf8_lossy(main.get("WebResourceData")?.as_data()?).into_owned();
+            Some((html, main.get("WebResourceURL").and_then(|u| u.as_string()).map(str::to_string)))
+        }
+        "mhtml" | "mht" => mhtml(bytes),
+        _ => None,
+    }
+}
+
+fn mhtml(bytes: &[u8]) -> Option<(String, Option<String>)> {
+    static BOUNDARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)boundary="?([^";\r\n]+)"?"#).unwrap());
+    let text = String::from_utf8_lossy(bytes);
+    let split = |s: &str| -> Option<(String, String)> {
+        let s = s.trim_start_matches(['\r', '\n']);
+        let (h, b) = s.split_once("\r\n\r\n").or_else(|| s.split_once("\n\n"))?;
+        Some((h.to_string(), b.to_string()))
+    };
+    let header = |head: &str, name: &str| -> Option<String> {
+        let unfolded = head.replace("\r\n\t", " ").replace("\r\n ", " ").replace("\n\t", " ").replace("\n ", " ");
+        unfolded.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)).map(|(_, v)| v.trim().to_string()))
+    };
+    let (head, _) = split(&text)?;
+    let boundary = BOUNDARY.captures(&head)?[1].to_string();
+    let location = header(&head, "Snapshot-Content-Location");
+    for part in text.split(&format!("--{boundary}")).skip(1) {
+        let Some((ph, body)) = split(part) else { continue };
+        if !header(&ph, "Content-Type").is_some_and(|t| t.to_lowercase().starts_with("text/html")) {
+            continue;
+        }
+        let raw = match header(&ph, "Content-Transfer-Encoding").map(|e| e.to_lowercase()).as_deref() {
+            Some("quoted-printable") => quoted_printable(body.as_bytes()),
+            Some("base64") => {
+                use base64::Engine;
+                let clean: String = body.chars().filter(|c| !c.is_whitespace()).collect();
+                base64::engine::general_purpose::STANDARD.decode(clean).ok()?
+            }
+            _ => body.into_bytes(),
+        };
+        let location = location.or_else(|| header(&ph, "Content-Location"));
+        return Some((String::from_utf8_lossy(&raw).into_owned(), location));
+    }
+    None
+}
+
+fn quoted_printable(b: &[u8]) -> Vec<u8> {
+    let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'=' {
+            if b.get(i + 1) == Some(&b'\r') && b.get(i + 2) == Some(&b'\n') {
+                i += 3;
+                continue;
+            }
+            if b.get(i + 1) == Some(&b'\n') {
+                i += 2;
+                continue;
+            }
+            if let (Some(h), Some(l)) = (b.get(i + 1).and_then(|c| hex(*c)), b.get(i + 2).and_then(|c| hex(*c))) {
+                out.push(h << 4 | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Where a saved web page came from: the browser's "saved from" note, else the page's canonical address.
+pub fn page_address(html: &str) -> Option<String> {
+    static SAVED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<!-- saved from url=\(\d+\)(https?://[^\s>]+?)\s*-->").unwrap());
+    let head: String = html.chars().take(4096).collect();
+    if let Some(c) = SAVED.captures(&head) {
+        return Some(c[1].to_string());
+    }
+    let doc = Html::parse_document(html);
+    doc.select(&sel(r#"link[rel="canonical"]"#))
+        .find_map(|e| e.value().attr("href"))
+        .or_else(|| doc.select(&sel(r#"meta[property="og:url"]"#)).find_map(|e| e.value().attr("content")))
+        .map(|u| u.trim().to_string())
+        .filter(|u| u.starts_with("http://") || u.starts_with("https://"))
+}
+
 fn dedupe_title(md: &str) -> String {
     let lines: Vec<&str> = md.lines().collect();
     let h1: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.starts_with("# ")).map(|(i, _)| i).take(2).collect();
@@ -628,9 +765,12 @@ mod tests {
 
         let page = "<html><head><title>Grandma's Soup</title></head><body><article><h1>Grandma's Soup</h1><p>Ingredients</p><p>2 carrots</p><p>1 onion</p><p>Directions</p><p>Chop and simmer for an hour until tender.</p></article></body></html>";
         let d = from_html(page, None, None);
-        assert_eq!(d.method, "page");
+        // no recipe data, but labelled sections: read as sections, not the whole page
+        assert_eq!(d.method, "sections");
         assert!(d.json.is_none());
         assert!(d.markdown.contains("- 2 carrots"), "{}", d.markdown);
+        let story = "<html><head><title>A story</title></head><body><article><h1>A story</h1><p>Nothing to cook here, only a long walk through the orchard.</p></article></body></html>";
+        assert_eq!(from_html(story, None, None).method, "page");
     }
 
     #[test]
@@ -684,5 +824,49 @@ mod tests {
         assert!(md.starts_with("# Aunt May's Bread"));
         assert!(md.contains("## Ingredients\n\n- 2 cups flour\n- Salt"));
         assert!(md.contains("## Directions"));
+    }
+
+    #[test]
+    fn sections_cut_the_recipe_out_of_an_article() {
+        let article = "# Grandma's Pie\n\nA long story about my grandmother and her kitchen.\n\n## Why this works\n\nThe ingredients are simple.\n\n## Ingredients\n\n- 2 cups flour\n- 1 cup butter\n- 3 apples\n\n## Instructions\n\n1. Mix the flour and butter.\n2. Bake for 40 minutes.\n\n## Notes\n\nKeeps for two days.\n\n## More pies you'll love\n\n- Cherry pie\n- Pecan pie\n";
+        let md = sections(article).expect("sections found");
+        assert!(md.starts_with("# Grandma's Pie\n\n## Ingredients"), "{md}");
+        assert!(md.contains("2. Bake for 40 minutes."));
+        assert!(md.contains("Keeps for two days."), "notes after the steps stay");
+        assert!(!md.contains("grandmother"), "the story before is cut");
+        assert!(!md.contains("Cherry pie"), "the links after are cut");
+        // ingredients without directions, or no sections at all: not a recipe
+        assert!(sections("# T\n\n## Ingredients\n\n- 2 cups flour\n- 1 egg\n\n## Comments\n\nNice.\n").is_none());
+        assert!(sections("# T\n\nJust a story.\n").is_none());
+        // a page with no recipe data reads its sections through from_html
+        let html = "<html><head><title>Pie</title></head><body><article><h1>Pie</h1><p>Story time, a long paragraph about pie and everything that goes with it.</p><h2>Ingredients</h2><ul><li>2 cups flour</li><li>1 cup sugar</li></ul><h2>Directions</h2><ol><li>Mix everything together.</li><li>Bake it.</li></ol></article></body></html>";
+        let d = from_html(html, None, None);
+        assert_eq!(d.method, "sections", "{:?}", d.trace);
+    }
+
+    #[test]
+    fn saved_pages() {
+        let page = "<html><head><title>Pie</title></head><body>caf\u{e9}</body></html>";
+        // Safari: a property list with the page as WebMainResource
+        let mut main = plist::Dictionary::new();
+        main.insert("WebResourceData".into(), plist::Value::Data(page.as_bytes().to_vec()));
+        main.insert("WebResourceURL".into(), "https://example.com/pie".into());
+        main.insert("WebResourceMIMEType".into(), "text/html".into());
+        let mut root = plist::Dictionary::new();
+        root.insert("WebMainResource".into(), plist::Value::Dictionary(main));
+        let mut wa = vec![];
+        plist::Value::Dictionary(root).to_writer_binary(&mut wa).unwrap();
+        assert_eq!(saved_page(&wa, "webarchive"), Some((page.to_string(), Some("https://example.com/pie".to_string()))));
+        // Chrome: multipart MHTML, the page quoted-printable with a soft line break
+        let mht = "From: <Saved by Blink>\r\nSnapshot-Content-Location: https://example.com/pie\r\nSubject: Pie\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related;\r\n\ttype=\"text/html\";\r\n\tboundary=\"----MultipartBoundary--abc----\"\r\n\r\n\r\n------MultipartBoundary--abc----\r\nContent-Type: text/html\r\nContent-ID: <frame-1@mhtml.blink>\r\nContent-Transfer-Encoding: quoted-printable\r\nContent-Location: https://example.com/pie\r\n\r\n<html><head><title>Pie</title></head><body>caf=C3=A9 and a long =\r\nline</body></html>\r\n------MultipartBoundary--abc------\r\n";
+        let (html, url) = saved_page(mht.as_bytes(), "mhtml").unwrap();
+        assert!(html.contains("café and a long line"), "{html}");
+        assert_eq!(url.as_deref(), Some("https://example.com/pie"));
+        assert_eq!(saved_page(b"junk", "webarchive"), None);
+        // the address of an .html saved by a browser
+        assert_eq!(page_address("<!-- saved from url=(0024)https://example.com/pie -->\n<html></html>").as_deref(), Some("https://example.com/pie"));
+        assert_eq!(page_address(r#"<html><head><link rel="canonical" href="https://example.com/c"></head></html>"#).as_deref(), Some("https://example.com/c"));
+        assert_eq!(page_address(r#"<html><head><meta property="og:url" content="https://example.com/o"></head></html>"#).as_deref(), Some("https://example.com/o"));
+        assert_eq!(page_address("<html></html>"), None);
     }
 }

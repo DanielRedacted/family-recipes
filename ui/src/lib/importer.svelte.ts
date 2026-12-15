@@ -1,4 +1,5 @@
 import { api } from './api';
+import { toast } from './state.svelte';
 import { normalizeUnits } from './units';
 
 export interface ImageCand { i: number; alt: string; kind: string; step?: string | null; url: string }
@@ -14,11 +15,15 @@ export interface ImportJob {
   issues: Issue[];
   duplicate: string | null;
   original: string | null;
+  /** how a web page was read when a plain download didn't do: the Mac's built-in browser, the
+   * Internet Archive's copy (with the date it was saved), or the page someone opened at the Mac */
+  via: { route: 'browser' | 'archive' | 'person'; date: string | null } | null;
 }
 /** The user's edits on the review screen; kept on the item so switching items loses nothing. */
 export interface Review { md: string; name: string; chosen: Record<number, boolean>; cover: number | null; hidden: Record<number, boolean>; issues: Issue[] }
 
-export type Status = 'choose' | 'waiting' | 'running' | 'ready' | 'failed';
+/** `mac`: started on another device, waiting for someone at the Mac to open the page */
+export type Status = 'choose' | 'waiting' | 'running' | 'mac' | 'ready' | 'failed';
 export interface QueueItem {
   id: number;
   label: string;
@@ -29,6 +34,10 @@ export interface QueueItem {
   jobId?: string;
   log: LogStep[];
   error?: string;
+  /** why a web import failed: 'offline', 'gone', 'blocked' (the site turned the app away), or '' */
+  reason?: string;
+  /** read the page only this way (`person`: open it in the Mac's import window) */
+  only?: string;
   job?: ImportJob;
   review?: Review;
   /** a file already in the recipes folder: converted where it is (it moves under attachments/originals on save) */
@@ -49,6 +58,8 @@ export const importer = $state({
   focus: null as null | 'url' | 'file' | 'text',
   /** destination folder preset by the "+" menu */
   folder: null as string | null,
+  /** on the Mac: imports from other devices that need someone to open the page here */
+  forMac: [] as { job: string; url: string; book: string }[],
 });
 
 let nextId = 1;
@@ -120,12 +131,25 @@ export async function keep(id: number, folder: string): Promise<string> {
   return r.path;
 }
 
-export function retry(id: number) {
+/** Start an item again; `only: 'person'` opens its page in the Mac's import window. */
+export function retry(id: number, only?: string) {
   const it = get(id);
   if (!it) return;
   if (it.kind === 'vault') { remove(id); return; }
-  Object.assign(it, { status: 'waiting', error: undefined, log: [], jobId: undefined, job: undefined, review: undefined });
+  if (it.jobId && it.status === 'mac') api('DELETE', `/api/import/${it.jobId}`).catch(() => {});
+  Object.assign(it, { status: 'waiting', error: undefined, reason: undefined, only, log: [], jobId: undefined, job: undefined, review: undefined });
   pump();
+}
+
+/** On the Mac: the imports other devices handed over. */
+export async function loadForMac() {
+  try { importer.forMac = await api('GET', '/api/import/waiting'); } catch { /* not the Mac */ }
+}
+
+/** Open a handed-over import's page here; the device that started it gets the recipe. */
+export async function openForMac(job: string) {
+  importer.forMac = importer.forMac.filter((w) => w.job !== job);
+  await api('POST', `/api/import/${job}/open`);
 }
 
 /** Drop an item (and the server's draft unless it was just saved). */
@@ -150,7 +174,7 @@ async function run(id: number) {
   it.status = 'running';
   it.log = [];
   try {
-    const r = it.kind === 'url' ? await api('POST', '/api/import/url', { url: it.url }) : await importFile(it.file!, 'ingest', it.vaultPath ? { vault_path: it.vaultPath } : {});
+    const r = it.kind === 'url' ? await api('POST', '/api/import/url', { url: it.url, only: it.only }) : await importFile(it.file!, 'ingest', it.vaultPath ? { vault_path: it.vaultPath } : {});
     const cur = get(id);
     if (!cur) return;
     cur.jobId = r.job;
@@ -173,8 +197,14 @@ async function poll(id: number) {
     const cur = get(id);
     if (!cur) return;
     cur.log = s.log ?? [];
-    if (s.status === 'running') { await sleep(400); continue; }
-    if (s.status === 'failed') { cur.status = 'failed'; cur.error = s.error; return; }
+    if (s.status === 'running') { await sleep(cur.status === 'mac' ? 2000 : 400); continue; }
+    if (s.status === 'waiting') {
+      // handed to the Mac: the queue moves on while this one waits
+      if (cur.status !== 'mac') { cur.status = 'mac'; cur.error = s.error; pump(); toast(`${cur.label}: ${s.error}`, 'info'); }
+      await sleep(3000);
+      continue;
+    }
+    if (s.status === 'failed') { cur.status = 'failed'; cur.error = s.error; cur.reason = s.reason; return; }
     const job = s as ImportJob;
     const first = job.images.find((c) => c.kind === 'recipe' || c.kind === 'document') ?? null;
     cur.job = job;

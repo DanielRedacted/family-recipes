@@ -75,6 +75,7 @@ Once the server runs and before the scripts, skip the first-start setup page (it
 | `ingredients.mjs` | the ingredient catalogue and editor suggestions |
 | `accounts.mjs` | sign-in, the write log, the whiteboard and bookmarks, with a second browser as a family member |
 | `import.mjs` | import flows (needs the internet) |
+| `sites.mjs` | the site report: `node e2e/sites.mjs <admin-url> <addresses.txt> [http,browser,archive]` reads each address by each route (nothing is saved) and prints how it was read, ingredient and step counts and time, then how many sites gave a usable recipe by a live route. Needs the internet; `browser` needs the desktop app. Keep the address file outside the repository, and rerun it before a release that touches the importer |
 
 `e2e/import.mjs` needs the internet and two source files from the recipes repository (`IMPORT_SRC`, default `/tmp/import-src`):
 
@@ -82,7 +83,9 @@ Once the server runs and before the scripts, skip the first-start setup page (it
 mkdir -p /tmp/import-src && cp ~/Recipes/attachments/originals/{"Einkorn Pizza Dough Recipe _ GrillGirl.pdf","Cookies - Macaroons.docx"} /tmp/import-src/
 ```
 
-A headless browser does not reproduce the desktop webview (WKWebView). Behaviour that depends on it (opening links, downloads, print) needs a manual check in `Recipes.app`.
+A headless browser does not reproduce the desktop webview (WKWebView). Behaviour that depends on it (opening links, downloads, print, the import window) needs a manual check in `Recipes.app`.
+
+To test the importer's routes one at a time, start the server (or app) with `RECIPES_SKIP_FETCH` naming routes to treat as failed: `direct` (the app's own client) and `curl` for every download; `http` (the page download as a whole, leaving the archive's downloads alone), `browser`, `archive` and `person`. For example `RECIPES_SKIP_FETCH=direct` proves the curl route, `RECIPES_SKIP_FETCH=http` the archive. The hidden import browser is checked by the release check's app run with `RECIPES_SMOKE_PAGE=<a recipe address>` (below); the shown import window needs a manual check.
 
 ## Releasing
 
@@ -92,7 +95,7 @@ Only when the owner asks: it pushes and publishes.
 node scripts/release.mjs 0.2.0 "What changed, one line per item"
 ```
 
-`scripts/release.mjs` refuses a dirty tree, an existing tag or a version that isn't newer. It stops before changing anything if a test fails: `cargo test`, the parse of every recipe in `~/Recipes`, `vitest`, `npm run check`, and `ui/e2e/smoke.mjs`, which starts `recipes-server` on a copy of the recipes and loads the app at desktop and phone width with no script errors. It then sets the version in `Cargo.toml` and `Cargo.lock`, builds a universal `Recipes.app` on this Mac and signs the update. Next it runs the built app with `RECIPES_SMOKE=<temp dir>` (see `src-tauri/src/main.rs`): on a copy of the recipes, with sharing off, no single-instance lock and no login item, it makes the sharing certificate and exits 0 once its window shows the folders, or 1 after 45 s; a failure puts the version back and publishes nothing. Then it commits the version, tags `vX.Y.Z` (the message becomes the release notes, shown in the app under *What's new*), pushes, and publishes the GitHub release with the disk image, the update bundle and `latest.json`. Nothing is committed or published if the build fails.
+`scripts/release.mjs` refuses a dirty tree, an existing tag or a version that isn't newer. It stops before changing anything if a test fails: `cargo test`, the parse of every recipe in `~/Recipes`, `vitest`, `npm run check`, and `ui/e2e/smoke.mjs`, which starts `recipes-server` on a copy of the recipes and loads the app at desktop and phone width with no script errors. It then sets the version in `Cargo.toml` and `Cargo.lock`, builds a universal `Recipes.app` on this Mac and signs the update. Next it runs the built app with `RECIPES_SMOKE=<temp dir>` (see `src-tauri/src/main.rs`): on a copy of the recipes, with sharing off, no single-instance lock and no login item, it makes the sharing certificate and exits 0 once its window shows the folders, or 1 after 45 s (with `RECIPES_SMOKE_PAGE=<address>` it then also reads that recipe page in the hidden import browser and exits 0 only if the page gives recipe data); a failure puts the version back and publishes nothing. Then it commits the version, tags `vX.Y.Z` (the message becomes the release notes, shown in the app under *What's new*), pushes, and publishes the GitHub release with the disk image, the update bundle and `latest.json`. Nothing is committed or published if the build fails.
 
 - Needs `gh` signed in and the Rust target `x86_64-apple-darwin` (`rustup target add x86_64-apple-darwin`).
 - Updates are signed with `~/.tauri/family-recipes.key` and its password in `~/.tauri/family-recipes.key.password`; the public half is in `src-tauri/tauri.conf.json`. Keep backups of both files. If they're lost, installed apps refuse every future update. Never commit them.
